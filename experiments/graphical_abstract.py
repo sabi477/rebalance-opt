@@ -96,7 +96,7 @@ sp = t1k["Clarabel (IPM)"] / t1k["FISTA (ours)"]
 _e6 = pd.read_csv(os.path.join(RES, "e6_perspective.csv")); _e6 = _e6[np.isfinite(_e6.opt)]
 _cl = 100 * (_e6.lb_persp - _e6.lb_bigm) / (_e6.opt - _e6.lb_bigm)
 e6r, e6s = float(_cl[_e6.set == "real"].median()), float(_cl[_e6.set == "synthetic"].median())
-txt = (f"- FISTA is {sp:.1f}x faster than IPM at n = 1000,\n  same optimum (rel. error < 1e-7)\n"
+txt = (f"- FISTA is {sp:.1f}x faster than IPM at n = 1000,\n  same optimum (rel. error < 1e-8)\n"
        f"- RRLS within {gap['RRLS (ours)']:.1f} bp of SCIP; GA {gap['GA (ours)']:.0f} bp\n"
        f"- perspective model closes {e6r:.0f}-{e6s:.0f}% of root gap\n"
        f"- MIQP rebalancing: turnover -{dt:.0f}%,\n  costs -{dc:.0f}%, Sharpe {bt.loc['MV','sharpe']:.2f} -> {bt.loc['MV-TC-K','sharpe']:.2f}\n  (Sharpe gain not significant)")
