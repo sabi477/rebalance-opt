@@ -68,6 +68,5 @@ The 17 tickers with complete history from 2006-05-25 are used.
 
 ## Use of AI tools
 
-This project was carried out with substantial assistance from Claude (Anthropic), a large language model, which was used to
-implement the code, run the experiments, generate the figures and tables, and draft the paper under the authors' direction
-and review. The authors take full responsibility for the content.
+The AI assistant Claude (Anthropic) was used to support the preparation of the code and the text of this work;
+the authors are responsible for the content.
