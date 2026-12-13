@@ -65,3 +65,9 @@ The 17 tickers with complete history from 2006-05-25 are used.
 * Perspective reformulation: closes a median of 41 % (real) / 65 % (synthetic) of the big-M root gap and certifies
   heuristic solutions without branching (it flags an RRLS failure at n = 1000); inside SCIP the larger speed-up (2–11×)
   comes from writing Σ as diagonal + low rank, not from the cones.
+
+## Use of AI tools
+
+This project was carried out with substantial assistance from Claude (Anthropic), a large language model, which was used to
+implement the code, run the experiments, generate the figures and tables, and draft the paper under the authors' direction
+and review. The authors take full responsibility for the content.
