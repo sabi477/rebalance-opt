@@ -1,5 +1,7 @@
 # Transaction-Cost-Aware Portfolio Rebalancing
 
+Sabiha Ecem Yılmaz (20240809030) · Department of Artificial Intelligence and Data Engineering, Akdeniz University
+
 Term project: portfolio rebalancing written as an optimization problem and solved with several methods.
 
 * **P1 – convex QP**: mean–variance + proportional transaction costs, long-only, cap per asset.
@@ -69,4 +71,4 @@ The 17 tickers with complete history from 2006-05-25 are used.
 ## Use of AI tools
 
 The AI assistant Claude (Anthropic) was used to support the preparation of the code and the text of this work;
-the authors are responsible for the content.
+the author is responsible for the content.

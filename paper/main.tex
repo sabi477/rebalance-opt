@@ -20,10 +20,11 @@
 
 \title{Transaction-Cost-Aware Portfolio Rebalancing:\\ A Comparison of Convex and Mixed-Integer Solution Methods}
 
-\author{\IEEEauthorblockN{Author Name 1, Author Name 2}
-\IEEEauthorblockA{Department of Computer Engineering\\
-University Name, City, Country\\
-\{author1, author2\}@university.edu}}
+\author{\IEEEauthorblockN{Sabiha Ecem Y\i{}lmaz}
+\IEEEauthorblockA{Department of Artificial Intelligence and Data Engineering\\
+Akdeniz University, Antalya, T\"urkiye\\
+Student ID: 20240809030\\
+sabihaecemylmaz@gmail.com}}
 
 \maketitle
 
@@ -50,7 +51,7 @@ This paper makes the following contributions:
 \item We design two heuristics for P2 that share a fast restricted-subproblem evaluator: a relax--round--local-search method guided by a first-order gain estimate, and a genetic algorithm.
 \item We compare eight solution methods (five for P1, three for P2) on synthetic instances up to $n=1000$ assets, verify the implementations against a generic solver and exhaustive enumeration, and run a 130-month out-of-sample backtest on real stock data with a statistical test of the performance differences and a sensitivity study of the model parameters (Sections~\ref{sec:setup}--\ref{sec:results}).
 \end{enumerate}
-All code, data and scripts that produce every number and figure in this paper are publicly available.\footnote{Repository: \url{https://github.com/<user>/rebalance-opt}}
+All code, data and scripts that produce every number and figure in this paper are publicly available.\footnote{Repository: \url{https://github.com/sabi477/rebalance-opt}}
 
 %=====================================================================
 \section{Related Work}
@@ -357,7 +358,7 @@ We modelled portfolio rebalancing as a convex QP and as an MIQP and compared eig
 \textbf{Limitations.} (i) The study is single-period; multi-period planning~\cite{boyd2017multiperiod} would capture that today's trade changes tomorrow's starting point. (ii) Costs are linear plus fixed; market impact is typically convex (e.g.\ $|t|^{3/2}$), which would change both the model and the prox. (iii) The real-data universe is small (17 stocks) and suffers from survivorship bias, since only stocks with a complete history were kept. (iv) Expected returns are estimated naively; the backtest results depend on this choice, and the Sharpe ratio differences are not significant. (v) Timing comparisons mix a pure-Python implementation with compiled solvers, which favours the latter at small $n$. (vi) The heuristics have tuning parameters (candidate list size, population size) that we did not optimise, and RRLS can stall at the no-trade portfolio when the optimum needs three simultaneous trades (E6). (vii) Only three synthetic instances per size are used and timings vary by 10--20\% between runs, so run-time rankings at a single size are indicative only. Natural extensions are a compiled implementation of FISTA, warm-starting across rebalancing dates, and separating perspective cuts~\cite{frangioni2006perspective} as linear inequalities instead of passing the cones to SCIP.
 
 \section*{Acknowledgment}
-The AI assistant Claude (Anthropic) was used to support the preparation of the code and the text of this work; the authors are responsible for the content.
+The AI assistant Claude (Anthropic) was used to support the preparation of the code and the text of this work; the author is responsible for the content.
 
 \begin{thebibliography}{99}
 \bibitem{markowitz1952} H. Markowitz, ``Portfolio selection,'' \emph{J. Finance}, vol.~7, no.~1, pp.~77--91, 1952.
