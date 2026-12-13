@@ -1,0 +1,19 @@
+EW {'ann_return': np.float64(0.0869), 'ann_vol': np.float64(0.2413), 'sharpe': np.float64(0.4663), 'max_dd': 0.5215, 'avg_turnover': np.float64(0.0617), 'avg_trades': np.float64(16.8692), 'total_cost': np.float64(0.2353), 'final_value': np.float64(2.4539), 'months': 130, 'months_relaxed_K': 0, 'strategy': 'EW'}
+MV {'ann_return': np.float64(0.155), 'ann_vol': np.float64(0.2427), 'sharpe': np.float64(0.7156), 'max_dd': 0.4555, 'avg_turnover': np.float64(0.4045), 'avg_trades': np.float64(7.3538), 'total_cost': np.float64(0.2008), 'final_value': np.float64(4.7197), 'months': 130, 'months_relaxed_K': 0, 'strategy': 'MV'}
+MV-TC {'ann_return': np.float64(0.1545), 'ann_vol': np.float64(0.2429), 'sharpe': np.float64(0.7134), 'max_dd': 0.4567, 'avg_turnover': np.float64(0.3825), 'avg_trades': np.float64(7.1462), 'total_cost': np.float64(0.1924), 'final_value': np.float64(4.6981), 'months': 130, 'months_relaxed_K': 0, 'strategy': 'MV-TC'}
+months with relaxed K: 0
+MV-TC-K {'ann_return': np.float64(0.1569), 'ann_vol': np.float64(0.2412), 'sharpe': np.float64(0.7254), 'max_dd': 0.4561, 'avg_turnover': np.float64(0.2981), 'avg_trades': np.float64(3.9231), 'total_cost': np.float64(0.1285), 'final_value': np.float64(4.8038), 'months': 130, 'months_relaxed_K': 0, 'strategy': 'MV-TC-K'}
+sweep 0.002 0 0.716 0.404
+sweep 0.002 0.5 0.715 0.393
+sweep 0.002 1 0.713 0.383
+sweep 0.002 2 0.709 0.364
+sweep 0.002 4 0.7 0.329
+sweep 0.002 8 0.696 0.283
+sweep 0.002 16 0.666 0.227
+sweep 0.005 0 0.655 0.404
+sweep 0.005 0.5 0.656 0.378
+sweep 0.005 1 0.654 0.355
+sweep 0.005 2 0.652 0.315
+sweep 0.005 4 0.655 0.267
+sweep 0.005 8 0.64 0.204
+sweep 0.005 16 0.725 0.12

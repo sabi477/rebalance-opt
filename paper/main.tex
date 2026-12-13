@@ -1,0 +1,342 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{../figures/}}
+\input{tables/macros.tex}
+\makeatletter\newcommand{\tabinput}[1]{\@@input #1 }\makeatother
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\one}{\mathbf{1}}
+\DeclareMathOperator*{\argmin}{arg\,min}
+
+\begin{document}
+
+\title{Transaction-Cost-Aware Portfolio Rebalancing:\\ A Comparison of Convex and Mixed-Integer Solution Methods}
+
+\author{\IEEEauthorblockN{Author Name 1, Author Name 2}
+\IEEEauthorblockA{Department of Computer Engineering\\
+University Name, City, Country\\
+\{author1, author2\}@university.edu}}
+
+\maketitle
+
+\begin{abstract}
+Portfolio rebalancing is a recurring optimization problem in which the gain from moving towards a better allocation must be weighed against the cost of trading. We formulate single-period rebalancing as a mean--variance problem with proportional transaction costs, which is a convex quadratic program (P1), and extend it with a limit on the number of trades, a fixed cost per trade and a minimum trade size, which yields a mixed-integer quadratic program (P2). For P1 we compare an interior-point solver (Clarabel), two ADMM solvers (OSQP, SCS), a sequential quadratic programming baseline (SLSQP) and our own accelerated proximal gradient method (FISTA with adaptive restart) whose proximal operator for the cost-plus-budget term is computed exactly in $O(n\log n)$ time. For P2 we compare branch-and-bound (SCIP) with two heuristics we implemented: relax--round--local search (RRLS) and a genetic algorithm (GA). On synthetic factor-model instances FISTA is the fastest method for $n\ge 500$ assets and is $5.8\times$ faster than the interior-point solver at $n=1000$, with relative objective error below $10^{-8}$. SCIP solves every P2 instance up to $n=500$ to proven optimality within 32\,s; RRLS reaches the same solution on 43 of the 44 feasible instances and is faster at $n=500$, while GA is fast but up to 70\,bp away from the optimum. In a 2007--2018 out-of-sample backtest on 17 US stocks, the mixed-integer rebalancing rule cuts average turnover by 26\% and cumulative costs by 36\% relative to a cost-blind mean--variance rule, but its Sharpe ratio advantage (0.725 vs.\ 0.716) is not statistically significant.
+\end{abstract}
+
+\begin{IEEEkeywords}
+portfolio optimization, rebalancing, transaction costs, quadratic programming, proximal gradient, mixed-integer programming, heuristics
+\end{IEEEkeywords}
+
+%=====================================================================
+\section{Introduction}
+%=====================================================================
+A portfolio that is optimal today does not stay optimal: prices move, the weights drift away from their targets, and new estimates of expected returns and risk arrive. Every rebalancing date therefore poses the same question: \emph{which trades should be made now?} Trading towards the ideal allocation improves the risk--return trade-off but costs money through commissions, bid--ask spreads and market impact. Ignoring these costs leads to excessive turnover that can consume a large part of the return~\cite{boyd2017multiperiod}, while being too conservative leaves the portfolio far from its target.
+
+Rebalancing is a natural optimization problem with a clear structure. The risk term is a convex quadratic, proportional costs add a non-smooth but convex $\ell_1$ term, and practical rules such as ``trade at most $K$ assets'', ``pay a fixed fee per order'' or ``do not place orders smaller than 1\%'' introduce discrete decisions. The problem therefore spans two classes, convex quadratic programming and mixed-integer quadratic programming (MIQP), and offers a good test bed for asking which algorithm fits which structure.
+
+This paper makes the following contributions:
+\begin{enumerate}
+\item We write rebalancing as a convex QP (P1) and as an MIQP (P2) with a cardinality limit on trades, fixed costs and minimum trade sizes, and state the class and size of each formulation (Section~\ref{sec:form}).
+\item We derive an exact $O(n\log n)$ proximal operator for the sum of the transaction-cost term and the box-constrained budget set, and use it inside FISTA with adaptive restart (Section~\ref{sec:method}).
+\item We design two heuristics for P2 that share a fast restricted-subproblem evaluator: a relax--round--local-search method guided by a first-order gain estimate, and a genetic algorithm.
+\item We compare eight solution methods (five for P1, three for P2) on synthetic instances up to $n=1000$ assets, verify the implementations against a generic solver and exhaustive enumeration, and run a 130-month out-of-sample backtest on real stock data with a statistical test of the performance differences and a sensitivity study of the model parameters (Sections~\ref{sec:setup}--\ref{sec:results}).
+\end{enumerate}
+All code, data and scripts that produce every number and figure in this paper are publicly available.\footnote{Repository: \url{https://github.com/<user>/rebalance-opt}}
+
+%=====================================================================
+\section{Related Work}
+%=====================================================================
+\textbf{Mean--variance and its estimation problem.} Markowitz's mean--variance model~\cite{markowitz1952} is the starting point of quantitative portfolio construction; surveys of six decades of developments are given in~\cite{kolm2014sixty,mansini2014twenty}. Its main practical weakness is sensitivity to estimation error in the expected returns, which makes optimized portfolios unstable~\cite{michaud1989enigma} and often no better out of sample than the equally weighted portfolio~\cite{demiguel2009naive}. Shrinkage estimators of the mean~\cite{jorion1986bayes} and covariance~\cite{ledoit2004well} reduce this sensitivity; we use both.
+
+\textbf{Transaction costs.} Perold~\cite{perold1984large} studied large-scale mean--variance optimization with linear transaction costs. Lobo, Fazel and Boyd~\cite{lobo2007fixed} showed that portfolio problems with linear costs are convex and handled fixed costs by an iterative convex relaxation; our RRLS method uses a related reweighted-$\ell_1$ idea~\cite{candes2008reweighted}. Boyd et al.~\cite{boyd2017multiperiod} cast single- and multi-period trading with costs as convex problems solved repeatedly in a backtest. Woodside-Oriakhi, Lucas and Beasley~\cite{woodside2013rebalancing} studied rebalancing with fixed and variable costs as a mixed-integer problem.
+
+\textbf{Cardinality and discrete constraints.} Cardinality-constrained mean--variance problems are NP-hard~\cite{bienstock1996computational}. Exact approaches use branch-and-bound on MIQP formulations~\cite{bienstock1996computational,bertsimas2009algorithm}, while Chang et al.~\cite{chang2000heuristics} introduced widely used benchmark instances and compared genetic algorithms, tabu search and simulated annealing. Most of this literature constrains the number of \emph{held} assets; in rebalancing it is more natural to limit the number of \emph{trades}, which is what we do.
+
+\textbf{Solvers.} Interior-point methods are the classic tool for convex QPs; we use Clarabel~\cite{goulart2024clarabel}. Operator-splitting methods based on ADMM, such as OSQP~\cite{stellato2020osqp} and SCS~\cite{odonoghue2016scs}, trade accuracy for cheap iterations. Accelerated proximal gradient methods (FISTA)~\cite{beck2009fista} achieve an $O(1/k^2)$ rate, and adaptive restart~\cite{odonoghue2015adaptive} recovers linear convergence on strongly convex problems. Efficient proximal steps for portfolio problems rely on fast projections onto the simplex~\cite{condat2016fast}; we extend this idea to include the transaction-cost term. For MIQP we use SCIP~\cite{bestuzheva2021scip}, and CVXPY~\cite{diamond2016cvxpy} as modelling layer for the convex solvers.
+
+%=====================================================================
+\section{Problem Formulation}\label{sec:form}
+%=====================================================================
+Consider $n$ assets. At a rebalancing date we know the current portfolio weights $w^0\in\R^n$ (the previous target after price drift, $\one^\top w^0 = 1$), an estimate $\mu\in\R^n$ of expected annual returns and an estimate $\Sigma\succeq 0$ of their covariance.
+
+\subsection{Decision variables}
+The decision is the new weight vector $w\in\R^n$, or equivalently the trade $t=w-w^0$. We split the trade into purchases $b\ge 0$ and sales $s\ge 0$, $t=b-s$. For P2 we add binary variables $z^b_i, z^s_i\in\{0,1\}$ that indicate whether asset $i$ is bought or sold.
+
+\subsection{Convex model (P1)}
+With risk aversion $\gamma>0$ and proportional cost rates $c_i\ge 0$, P1 maximises the risk-adjusted return net of costs:
+\begin{equation}
+\begin{aligned}
+\min_{w}\quad & \underbrace{\tfrac{\gamma}{2}w^\top\Sigma w-\mu^\top w}_{f(w)}+\underbrace{\textstyle\sum_{i=1}^n c_i\,|w_i-w^0_i|}_{\text{proportional costs}}\\
+\text{s.t.}\quad & \one^\top w=1,\qquad \ell\le w\le u .
+\end{aligned}\tag{P1}\label{eq:p1}
+\end{equation}
+We use long-only bounds $\ell=0$ and a concentration cap $u_i=u$. With the split $w=w^0+b-s$, $b,s\ge 0$, the cost term becomes the linear function $c^\top(b+s)$ and \eqref{eq:p1} is a \textbf{convex quadratic program} with $3n$ variables, $n+1$ equality constraints and simple bounds. (At the optimum $b_is_i=0$ automatically whenever $c_i>0$.) The objective is convex because $\Sigma\succeq0$; when $\Sigma\succ0$ the problem is strongly convex and the minimiser is unique. The objective value is a certainty-equivalent annual return, so differences in objective can be read in basis points (bp).
+
+\subsection{Mixed-integer model (P2)}
+Real rebalancing rules add three discrete requirements: (i) at most $K$ assets may be traded, (ii) every executed order pays a fixed fee $\phi$ (in units of portfolio value), and (iii) an order must be at least $\delta$ in size. With upper bounds $M^b_i=\max(u_i-w^0_i,0)$ and $M^s_i=\max(w^0_i-\ell_i,0)$, which are the tightest valid big-M constants, P2 reads
+\begin{equation}
+\begin{aligned}
+\min_{w,b,s,z^b,z^s}\ & f(w)+c^\top(b+s)+\phi\,\one^\top(z^b+z^s)\\
+\text{s.t.}\quad & w=w^0+b-s,\ \ \one^\top w=1,\ \ \ell\le w\le u,\\
+& \delta z^b_i\le b_i\le M^b_i z^b_i,\quad \delta z^s_i\le s_i\le M^s_i z^s_i,\\
+& z^b_i+z^s_i\le 1,\qquad \textstyle\sum_i (z^b_i+z^s_i)\le K,\\
+& z^b,z^s\in\{0,1\}^n .
+\end{aligned}\tag{P2}\label{eq:p2}
+\end{equation}
+P2 is a \textbf{mixed-integer convex quadratic program}: its continuous relaxation is convex, but the feasible set is a union of $\sum_{k\le K}\binom{n}{k}2^k$ convex pieces, one for every choice of traded assets and trade directions. Cardinality-constrained QPs are NP-hard~\cite{bienstock1996computational}. The minimum-size constraint makes the set of admissible trades for each asset disconnected ($t_i\in\{0\}\cup[\delta,M^b_i]\cup[-M^s_i,-\delta]$), so even for a fixed support the problem is non-convex unless the trade sign is also fixed. P2 can be infeasible: if price drift pushes more than $K$ weights above the cap $u$, each of them must be sold, and the budget then needs at least one purchase.
+
+%=====================================================================
+\section{Methods}\label{sec:method}
+%=====================================================================
+\subsection{Solvers for the convex problem P1}
+\textbf{Interior point (Clarabel).} A primal--dual interior-point method solves a Newton system per iteration and needs few (8--15) iterations independent of $n$, but each iteration factorises a matrix whose cost grows as $O(n^3)$ for a dense $\Sigma$. It gives high accuracy and is the reference method.
+
+\textbf{ADMM (OSQP, SCS).} Operator splitting factorises a fixed matrix once and then performs cheap iterations; it converges linearly at best and its iteration count grows with conditioning. OSQP~\cite{stellato2020osqp} targets QPs directly, SCS~\cite{odonoghue2016scs} solves the conic form.
+
+\textbf{SQP (SLSQP).} A general-purpose sequential quadratic programming method from SciPy, applied to the smooth split formulation with $3n$ variables. It is included as a baseline representing ``use a generic NLP solver''.
+
+\textbf{FISTA with an exact proximal operator (ours).} P1 has the composite form $\min_w f(w)+g(w)$ with smooth $f$ (gradient $\nabla f(w)=\gamma\Sigma w-\mu$, Lipschitz constant $L_f=\gamma\lambda_{\max}(\Sigma)$) and a non-smooth convex $g(w)=\sum_i c_i|w_i-w_i^0|+\iota_{\mathcal{C}}(w)$, where $\iota_\mathcal{C}$ is the indicator of $\mathcal{C}=\{w:\one^\top w=1,\ \ell\le w\le u\}$. Proximal gradient methods only need $\nabla f$ and the proximal operator
+\begin{equation}
+\operatorname{prox}_{\tau g}(v)=\argmin_{w\in\mathcal{C}}\ \tfrac{1}{2\tau}\|w-v\|_2^2+\textstyle\sum_i c_i|w_i-w^0_i| .\label{eq:prox}
+\end{equation}
+
+\textit{Proposition 1.} Let $S_\kappa(x)=\operatorname{sign}(x)\max(|x|-\kappa,0)$ and, for a scalar $\nu$,
+\begin{equation}
+w_i(\nu)=\operatorname{clip}_{[\ell_i,u_i]}\!\big(w^0_i+S_{\tau c_i}(v_i-\tau\nu-w^0_i)\big).\label{eq:wnu}
+\end{equation}
+Then $h(\nu)=\sum_i w_i(\nu)$ is continuous, non-increasing and piecewise linear with at most $4n$ breakpoints, and $\operatorname{prox}_{\tau g}(v)=w(\nu^\star)$ for any root $\nu^\star$ of $h(\nu)=1$.
+
+\textit{Proof sketch.} Dualising only the budget constraint with multiplier $\nu$ makes \eqref{eq:prox} separable. Each scalar problem $\min_{\ell_i\le w_i\le u_i}\frac{1}{2\tau}(w_i-(v_i-\tau\nu))^2+c_i|w_i-w^0_i|$ is convex in one variable; its unconstrained minimiser is the shifted soft-threshold, and the box-constrained minimiser is its projection onto $[\ell_i,u_i]$, which gives \eqref{eq:wnu}. Each $w_i(\nu)$ is non-increasing and piecewise linear with kinks where the soft-threshold switches ($v_i-\tau\nu-w^0_i=\pm\tau c_i$) and where the clip activates. Strong duality holds (the problem is strongly convex with affine constraints), so the minimiser is $w(\nu^\star)$ with $h(\nu^\star)=1$. $\square$
+
+In the implementation we sort a superset of $6n$ candidate breakpoints (each clip can activate on either branch of the soft-threshold when price drift has left $w^0_i$ outside $[\ell_i,u_i]$), locate the bracketing pair by binary search ($O(\log n)$ evaluations of $h$, each $O(n)$) and interpolate linearly inside the segment, which is exact because $h$ is linear there. The prox therefore costs $O(n\log n)$, much less than one gradient evaluation ($O(n^2)$ for dense $\Sigma$). Note that the prox returns trades that are \emph{exactly} zero, whereas interior-point solutions are only approximately sparse.
+
+We run FISTA~\cite{beck2009fista} with step $1/L_f$ ($L_f$ estimated by 100 power iterations) and the gradient-based adaptive restart of~\cite{odonoghue2015adaptive}: the momentum is reset whenever $(y^{k}-x^{k+1})^\top(x^{k+1}-x^k)>0$. FISTA guarantees $F(x^k)-F^\star=O(L_f/k^2)$; with restart it converges linearly on strongly convex problems such as P1. We stop when $\|x^{k+1}-x^k\|_\infty<10^{-10}$.
+
+\subsection{Exact method for P2: branch-and-bound (SCIP)}
+We pass \eqref{eq:p2} to SCIP~\cite{bestuzheva2021scip} through its Python interface. The risk term is modelled with the Cholesky factor $\Sigma=GG^\top$, an auxiliary vector $y=G^\top w$ and an epigraph variable $\theta\ge\|y\|_2^2$, which SCIP handles as a convex quadratic constraint. SCIP solves convex relaxations at the nodes of a branch-and-bound tree, adds cutting planes and primal heuristics, and certifies optimality (or infeasibility) when the dual bound meets the incumbent. We set a relative gap tolerance of $10^{-4}$ and a time limit of 120\,s.
+
+\subsection{Shared component: restricted-support evaluator}
+Both heuristics search over \emph{supports} $S\subseteq\{1,\dots,n\}$, the set of assets allowed to trade. Given $S$, all other assets are fixed at $w^0$, and P1 reduces to a $|S|$-dimensional problem with linear term $\mu_S-\gamma\Sigma_{S\bar S}w^0_{\bar S}$, covariance $\Sigma_{SS}$ and budget $1-\one^\top w^0_{\bar S}$, which we solve with the FISTA method above (warm-started from the current incumbent). If a resulting trade is non-zero but smaller than $\delta$, we repair it greedily: the smallest offending trade is either clamped to $\pm\delta$ with its current sign (a bound change that keeps the subproblem convex) or the asset is removed from $S$, whichever gives the lower objective. Assets whose current weight violates a bound are always kept in $S$. A support whose repaired solution still violates any constraint of P2 receives value $+\infty$. Results are cached per support.
+
+\subsection{Heuristic 1: relax--round--local search (RRLS)}
+RRLS (Algorithm~\ref{alg:rrls}) starts from the convex relaxation. Because the relaxation of a fixed cost is weak, we apply a few rounds of reweighted-$\ell_1$~\cite{candes2008reweighted,lobo2007fixed}: the fixed fee is approximated by an extra proportional cost $\phi/(|t_i^{\text{prev}}|+\varepsilon)$, which pushes small trades to zero. Each round proposes the $K$ largest trades as a support. The best support is then improved by first-improvement local search over \emph{drop}, \emph{add}, \emph{swap} and \emph{pair-add} moves. Candidates are ranked by a first-order gain estimate derived from the optimality conditions: with $g=\nabla f(w)$ and $\hat\nu$ the median of $g_i$ over interior assets in $S$, opening a purchase of $j$ gains about $\max(\hat\nu-g_j-c_j,0)(u_j-w_j)$ and a sale about $\max(g_j-\hat\nu-c_j,0)(w_j-\ell_j)$. Only when the 10 best-ranked candidates give no improvement is the full swap neighbourhood scanned, so the final solution is a local optimum with respect to all single swaps.
+
+\begin{algorithm}[t]
+\caption{Relax--round--local search (RRLS)}\label{alg:rrls}
+\begin{algorithmic}[1]
+\State $\tilde c\gets c$; \ $\mathcal{S}\gets\emptyset$
+\For{$r=1,\dots,4$} \Comment{reweighted-$\ell_1$ relaxation}
+  \State $\tilde w\gets$ FISTA solution of P1 with costs $\tilde c$
+  \State $\mathcal{S}\gets\mathcal{S}\cup\{$forced $\cup$ top-$K$ assets by $|\tilde w_i-w^0_i|\}$
+  \State $\tilde c_i\gets c_i+\phi/(|\tilde w_i-w^0_i|+\varepsilon)$
+\EndFor
+\State $(F^\star,w^\star,S^\star)\gets$ best of \textsc{Eval}$(S)$, $S\in\mathcal{S}$
+\Repeat \Comment{local search}
+  \State rank $j\notin S^\star$ by first-order gain at $w^\star$
+  \For{$S'$ in pair-add, drop, add, swap moves (ranked, then full)}
+    \If{\textsc{Eval}$(S')<F^\star$} accept, \textbf{break} \EndIf
+  \EndFor
+\Until{no improving move or evaluation budget exhausted}
+\State \Return $w^\star$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Heuristic 2: genetic algorithm (GA)}
+GA encodes a support as a binary vector with at most $K$ ones and uses the same evaluator as fitness. We use a population of 30, 40 generations, binary tournament selection, uniform crossover, swap/flip mutation with probability 0.3, elitism of 2, and a repair step that removes random assets when a child has more than $K$. GA is initialised randomly and does not use the relaxation, so it represents a structure-agnostic metaheuristic in the spirit of~\cite{chang2000heuristics}.
+
+\subsection{Why these methods fit the structure}
+P1 is smooth plus a separable, prox-friendly non-smooth term over a simple set, exactly the setting in which first-order proximal methods are efficient and where their per-iteration cost ($O(n^2)$, one matrix--vector product) beats the $O(n^3)$ factorisation of interior-point methods for large $n$. P2 combines a convex continuous part with a combinatorial choice of support, so branch-and-bound with convex relaxations is the natural exact method, while heuristics that enumerate supports and solve the convex restricted problem exactly exploit the fact that the hard part is only the support.
+
+%=====================================================================
+\section{Experimental Setup}\label{sec:setup}
+%=====================================================================
+\subsection{Data}
+\textbf{Real data.} We use daily adjusted closing prices of 20 US stocks distributed with the open-source PyPortfolioOpt library~\cite{martin2021pyportfolioopt}, and keep the 17 with a complete history from June 2006 to April 2018 (AAPL, PFE, BBY, GE, AMD, WMT, BAC, JPM, T, XOM, SBUX, RRC, AMZN, SHLD, GOOG, UAA, MA). At each month end, $\Sigma$ is the Ledoit--Wolf estimate~\cite{ledoit2004well} from the previous 252 daily returns and $\mu$ is the sample mean shrunk 50\% towards the cross-sectional average~\cite{jorion1986bayes}, both annualised.
+
+\textbf{Synthetic data.} To control the size we generate factor-model instances $\Sigma=BFB^\top+D$ with $k=\max(3,n/20)$ factors, a market factor, annual idiosyncratic volatilities between 15\% and 35\%, expected returns linked to factor exposures, and a random (Dirichlet) current portfolio. Three random seeds are used per size.
+
+\subsection{Parameters}
+Unless stated otherwise $\gamma=5$, $c_i=20$\,bp, $\ell=0$; $u=0.25$ for real data and $u=\max(5/n,0.1)$ for synthetic data. For P2 we use $\phi=1$\,bp of portfolio value per order and $\delta=1\%$ ($K\in\{2,4,6\}$) on real data, and $\delta=0.5\%$, $K=10$ on synthetic data.
+
+\subsection{Experiments}
+\textbf{E1} (P1 scaling): $n\in\{20,\dots,1000\}$, five solvers; SLSQP only up to $n=200$. Accuracy is the relative objective error with respect to the best solution that is feasible to $10^{-9}$. \textbf{E2}: convergence of ISTA, FISTA and FISTA with restart at $n=500$. \textbf{E3} (P2): 36 real instances (the $(\mu,\Sigma,w^0)$ of 12 evenly spaced rebalancing dates of the backtest, three values of $K$) and 12 synthetic instances ($n\in\{50,100,200,500\}$). \textbf{E4} (backtest): monthly rebalancing from June 2007 to April 2018 (\nmonths{} decisions) with weights drifting between dates. Strategies: equal weight (EW), cost-blind mean--variance (MV, P1 with $c=0$ in the optimiser), cost-aware P1 (MV-TC) and P2 with $K=4$ (MV-TC-K, solved by SCIP). All strategies pay the same realised costs $c\,\|t\|_1+\phi\cdot\#\text{trades}$. Performance is computed from daily net returns; the Sharpe ratio is the annualised mean divided by the annualised volatility with a zero risk-free rate. If P2 is infeasible in some month (more than $K$ weights above the cap, see Section~\ref{sec:form}), $K$ is raised for that month by the number of forced sales. We also sweep a multiplier $\kappa$ on the cost used inside the optimiser for true costs of 20 and 50\,bp. \textbf{E5} (sensitivity): the MV-TC-K backtest is repeated with $K\in\{2,4,6,8\}$, and MV and MV-TC-K with $\gamma\in\{2,5,10\}$.
+
+\subsection{Baselines and implementation}
+Clarabel and SCIP serve as reference solvers for P1 and P2; EW and MV are the portfolio baselines. Everything is implemented in Python 3.13 (NumPy 2.5, SciPy 1.18, CVXPY 1.9, Clarabel 0.11, OSQP 1.1, SCS 3.3, PySCIPOpt 6.3). For CVXPY-based solvers we report the solver time excluding the modelling overhead; FISTA times include the Lipschitz estimate. Experiments run on one thread of an Intel Xeon CPU at 2.10\,GHz (2 vCPUs). The whole pipeline is reproduced by one script in about 40 minutes.
+
+\subsection{Verification of the implementation}
+An automated test, run as the first step of the pipeline, checks the components we implemented. (i) The prox of Proposition~1 is compared with a generic QP solver on 200 random instances, including starting weights outside the box; the largest deviation is $2.4\times10^{-8}$. (ii) FISTA reaches the Clarabel objective of P1 to $10^{-7}$ (relative). (iii) SCIP is compared with an exhaustive enumeration of all supports and trade signs on small P2 instances ($n=8$, $K=2$); the largest gap is 0.012\,bp, the size of SCIP's feasibility tolerance on the quadratic risk constraint. Test (i) exposed a missing breakpoint case for weights that had drifted above the cap; it was fixed before the experiments reported below were run.
+
+%=====================================================================
+\section{Results and Discussion}\label{sec:results}
+%=====================================================================
+\subsection{E1--E2: convex rebalancing (P1)}
+Fig.~\ref{fig:scaling} and Table~\ref{tab:e1} show that all methods reach the same optimum: apart from SCS, every solver's objective is within $3\times10^{-8}$ (relative) of the best feasible solution. SCS stops with constraint violations up to $10^{-6}$; at $n=100$ this lets its objective fall $3\times10^{-5}$ \emph{below} the feasible optimum, reflecting the lower accuracy of conic splitting.
+
+The run times show a clear crossover. For $n\le100$ the compiled interior-point and ADMM solvers are fastest (about 1--10\,ms) and FISTA, implemented in plain NumPy, pays a fixed per-iteration Python overhead. Beyond a few hundred assets the cubic cost of factorisation dominates: at $n=1000$ FISTA needs 0.36\,s versus 2.05\,s for Clarabel ($5.8\times$), 2.48\,s for SCS and 3.43\,s for OSQP, whose iteration count grows from 100 to 2200. SLSQP is two orders of magnitude slower already at $n=200$ (4.1\,s), confirming that a generic NLP method that ignores the problem structure is a poor fit.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{fig_scaling.pdf}
+\caption{E1: (a) median solver time and (b) worst relative objective error (three instances per size) for the convex rebalancing problem P1 on synthetic factor-model instances.}
+\label{fig:scaling}
+\end{figure*}
+
+\begin{table}[t]
+\caption{E1: median time [ms], iterations and max.\ relative error}
+\label{tab:e1}
+\centering\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+& \multicolumn{3}{c}{$n=100$} & \multicolumn{3}{c}{$n=1000$}\\
+\cmidrule(lr){2-4}\cmidrule(l){5-7}
+Method & ms & it. & err. & ms & it. & err.\\
+\midrule
+\tabinput{tables/e1.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+Fig.~\ref{fig:conv} isolates the effect of acceleration. Plain proximal gradient (ISTA) needs 995 iterations to reach $F-F^\star<10^{-6}$ and 2051 for $10^{-9}$; FISTA needs 165 and 736, but its error oscillates, which is typical of momentum methods; adaptive restart removes the oscillations and reaches $10^{-9}$ in 173 iterations, a $12\times$ reduction over ISTA. The error then plateaus near $10^{-11}$, the accuracy of the reference itself.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_convergence.pdf}
+\caption{E2: suboptimality versus iteration for proximal-gradient variants ($n=500$).}
+\label{fig:conv}
+\end{figure}
+
+\subsection{E3: mixed-integer rebalancing (P2)}
+Table~\ref{tab:e3} and Fig.~\ref{fig:mip} summarise the comparison. Gaps are measured in basis points of certainty-equivalent return relative to the best solution found by any method; a gap below 0.1\,bp counts as a hit.
+
+\textbf{Real instances ($n=17$).} SCIP proves optimality within 0.5\,s on every instance, usually at the root node. It also proved that \ninfeas{} of the 12 instances with $K=2$ are \emph{infeasible}: drift had pushed two stocks above the 25\% cap, both must be sold, and the budget then requires a third trade. Both heuristics also found no feasible solution for these four, but, unlike SCIP, they cannot certify that none exists, an important qualitative difference for a production system that must decide whether to relax a rule. On the 32 feasible instances (SCIP stops at a relative gap of $10^{-4}$) RRLS finds the same solution every time and is as fast as SCIP; GA misses one instance at $K=6$ (by 0.31\,bp) and is 2--5 times slower because it evaluates many more supports.
+
+\textbf{Synthetic instances.} SCIP solves all 12 instances to optimality (median 2.2--22.0\,s, at most 32\,s) with only 7--49 nodes, because the convex relaxation of \eqref{eq:p2} with tight big-M constants is strong. RRLS reaches the SCIP solution in 11 of 12 instances; the remaining one ($n=100$) is a swap-local optimum 4.7\,bp worse. RRLS is faster than SCIP at $n=500$ (median 4.6\,s vs.\ 22.0\,s over three instances, so this is an indication rather than a firm ranking) but slower at $n=200$, since its final full-neighbourhood scan costs $O(Kn)$ subproblem solves. GA is the fastest method at larger $n$ but its quality degrades steadily, from 3.9\,bp at $n=50$ to 51\,bp at $n=500$: random supports rarely contain the few assets that matter when $n\gg K$, and GA has no mechanism, such as the gradient-based ranking of RRLS, to find them.
+
+\begin{table}[t]
+\caption{E3: gap to best solution [bp], share of hits (gap $<0.1$\,bp) and time [s] on feasible P2 instances}
+\label{tab:e3}
+\centering\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+Instances & Method & \multicolumn{2}{c}{Gap [bp]} & Hit & \multicolumn{2}{c}{Time [s]}\\
+\cmidrule(lr){3-4}\cmidrule(l){6-7}
+ & & mean & max & [\%] & med. & max\\
+\midrule
+\tabinput{tables/e3.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{fig_mip.pdf}
+\caption{E3: (a) median run time and (b) mean gap to the best solution for P2 on synthetic instances with $K=10$ (three instances per size).}
+\label{fig:mip}
+\end{figure*}
+
+The main lesson is that a modern MIQP solver is a strong baseline at these sizes; heuristics are worth their complexity only when they exploit problem structure (RRLS) and when the instance or the time budget is large. A structure-agnostic metaheuristic (GA) loses on both quality and, at small $n$, speed.
+
+\subsection{E4: out-of-sample backtest}
+Table~\ref{tab:e4} and Fig.~\ref{fig:backtest} report the backtest. Both mean--variance rules beat equal weighting (Sharpe 0.72 vs.\ 0.47), mainly through lower drawdown in 2008--2009. Equal weighting pays the highest cumulative costs (23.5\%) despite low turnover, because it trades all 17 assets every month and pays the fixed fee each time.
+
+Making the convex model cost-aware (MV-TC) changes little: turnover falls only from 40.4\% to 38.3\% per month. The reason is that the month-to-month changes of $\hat\mu$ produce utility differences far larger than 20\,bp, so the optimiser still finds it worthwhile to trade. The mixed-integer rule (MV-TC-K) is much more effective: limiting trades to the $K=4$ most valuable ones and charging the fixed fee reduces turnover by 26\% and cumulative costs by 36\% (from 20.1\% to 12.8\% of wealth), while slightly improving return (15.7\% vs.\ 15.5\% p.a.) and Sharpe ratio (0.725 vs.\ 0.716). With $K=4$ the model was feasible in every month, so the infeasibility fallback described in Section~\ref{sec:setup} was never used (\nrelaxed{} months).
+
+These Sharpe differences are, however, small relative to their sampling error. A Jobson--Korkie test with Memmel's correction on the \nmonths{} monthly net returns gives $z=\jkzKvsMV$ ($p=\jkpKvsMV$) for MV-TC-K vs.\ MV and $z=\jkzMVvsEW$ ($p=\jkpMVvsEW$) even for MV vs.\ EW. The cost reduction is robust because it follows directly from the constraints; the performance improvement is not established by this sample.
+
+\begin{table}[t]
+\caption{E4: backtest, June 2007--April 2018 (net of costs)}
+\label{tab:e4}
+\centering\footnotesize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Strategy & Ret. & Vol. & Sharpe & MaxDD & Turn. & Trades & Cost\\
+ & [\%] & [\%] & & [\%] & [\%/mo] & [/mo] & [\%]\\
+\midrule
+\tabinput{tables/e4.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_backtest.pdf}
+\caption{E4: wealth net of transaction costs (log scale).}
+\label{fig:backtest}
+\end{figure}
+
+Fig.~\ref{fig:sweep} shows the effect of over-weighting costs in the optimiser. With 20\,bp true cost, raising $\kappa$ from 0 to 16 lowers turnover from 40\% to 23\% but also lowers the Sharpe ratio from 0.72 to 0.67: the trades that are suppressed were, on average, useful. With 50\,bp, the Sharpe ratio stays between 0.64 and 0.66 for $\kappa\le8$ and jumps to 0.73 at $\kappa=16$ (12\% turnover); given the test above, we do not interpret this single point as evidence that heavy cost penalties pay off. Overall, the cost parameter is a turnover dial, and its best value depends on the true cost level and on the noise in $\hat\mu$.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_sweep.pdf}
+\caption{E4: net Sharpe ratio versus turnover when the optimiser uses $\kappa$ times the true proportional cost.}
+\label{fig:sweep}
+\end{figure}
+
+\subsection{E5: sensitivity to $K$ and $\gamma$}
+Table~\ref{tab:e5} checks whether the backtest conclusions depend on the chosen $K$ and $\gamma$. Tightening the limit to $K=2$ cuts costs further (7.4\% vs.\ 12.8\%) but lowers the Sharpe ratio to 0.655, and in 5 months the rule had to be relaxed because the model was infeasible. For $K\ge4$ the Sharpe ratio stays between 0.713 and 0.725 while costs rise with $K$ (12.8\% to 16.7\%). The cost saving of MV-TC-K over MV is stable across $\gamma$ (turnover $-23\%$ to $-28\%$, costs $-29\%$ to $-43\%$), but its Sharpe advantage is not: at $\gamma=2$ the mixed-integer rule is worse (0.701 vs.\ 0.722). This supports the conclusion of E4: the discrete rules reliably reduce trading, while their effect on risk-adjusted return is within the noise of this sample.
+
+\begin{table}[t]
+\caption{E5: backtest sensitivity to $K$ and $\gamma$ (net of costs). Ret., Vol.\ [\% p.a.], Turn.\ [\%/mo], Trades [/mo], Cost [\%], Rel.: months in which $K$ had to be relaxed}
+\label{tab:e5}
+\centering\footnotesize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Setting & Ret. & Vol. & Sharpe & Turn. & Trades & Cost & Rel.\\
+\midrule
+\tabinput{tables/e5.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Discussion}
+Three observations stand out. First, matching the algorithm to the structure matters more than the algorithm's sophistication: a 100-line FISTA with an exact, problem-specific prox outperforms industrial solvers on large P1 instances, while a general NLP method is the slowest by far. Second, the convex P1 is easy for every good solver, so for portfolios of tens of assets the choice of solver hardly matters and robustness and accuracy (interior point) are the better criteria. Third, the discrete rules in P2 have more practical impact than the convex cost term, and SCIP handles them reliably at the sizes typical for a single portfolio; its ability to prove infeasibility is a property no heuristic offers.
+
+%=====================================================================
+\section{Conclusion and Limitations}
+%=====================================================================
+We modelled portfolio rebalancing as a convex QP and as an MIQP and compared eight solution methods. For the convex model, our FISTA with an exact $O(n\log n)$ proximal operator is the fastest method for $n\ge500$ ($5.8\times$ faster than interior point at $n=1000$) at the same accuracy. For the mixed-integer model, branch-and-bound (SCIP) solved all instances to proven optimality and detected infeasible ones; our structure-aware RRLS heuristic matched it on 43 of 44 feasible instances and was faster at $n=500$, whereas a genetic algorithm degraded as $n$ grew. In a backtest, the mixed-integer rule reduced turnover by 26\% and costs by 36\% without a statistically significant change in risk-adjusted return; the cost reduction persists for every tested $K$ and $\gamma$, the Sharpe ratio difference does not.
+
+\textbf{Limitations.} (i) The study is single-period; multi-period planning~\cite{boyd2017multiperiod} would capture that today's trade changes tomorrow's starting point. (ii) Costs are linear plus fixed; market impact is typically convex (e.g.\ $|t|^{3/2}$), which would change both the model and the prox. (iii) The real-data universe is small (17 stocks) and suffers from survivorship bias, since only stocks with a complete history were kept. (iv) Expected returns are estimated naively; the backtest results depend on this choice, and the Sharpe ratio differences are not significant. (v) Timing comparisons mix a pure-Python implementation with compiled solvers, which favours the latter at small $n$. (vi) The heuristics have tuning parameters (candidate list size, population size) that we did not optimise. (vii) E1 and E3 use only three synthetic instances per size, and timings vary by roughly 10--20\% between runs on the same machine, so run-time rankings at a single size (e.g.\ RRLS vs.\ SCIP at $n=500$) are indicative only. Natural extensions are a compiled implementation of FISTA, warm-starting across rebalancing dates, and a hybrid in which RRLS provides the initial incumbent for SCIP.
+
+\begin{thebibliography}{99}
+\bibitem{markowitz1952} H. Markowitz, ``Portfolio selection,'' \emph{J. Finance}, vol.~7, no.~1, pp.~77--91, 1952.
+\bibitem{kolm2014sixty} P.~N. Kolm, R. T\"ut\"unc\"u, and F.~J. Fabozzi, ``60 years of portfolio optimization: Practical challenges and current trends,'' \emph{Eur. J. Oper. Res.}, vol.~234, no.~2, pp.~356--371, 2014.
+\bibitem{mansini2014twenty} R. Mansini, W. Ogryczak, and M.~G. Speranza, ``Twenty years of linear programming based portfolio optimization,'' \emph{Eur. J. Oper. Res.}, vol.~234, no.~2, pp.~518--535, 2014.
+\bibitem{michaud1989enigma} R.~O. Michaud, ``The Markowitz optimization enigma: Is `optimized' optimal?'' \emph{Financial Analysts J.}, vol.~45, no.~1, pp.~31--42, 1989.
+\bibitem{demiguel2009naive} V. DeMiguel, L. Garlappi, and R. Uppal, ``Optimal versus naive diversification: How inefficient is the 1/N portfolio strategy?'' \emph{Rev. Financial Stud.}, vol.~22, no.~5, pp.~1915--1953, 2009.
+\bibitem{jorion1986bayes} P. Jorion, ``Bayes--Stein estimation for portfolio analysis,'' \emph{J. Financial Quant. Anal.}, vol.~21, no.~3, pp.~279--292, 1986.
+\bibitem{ledoit2004well} O. Ledoit and M. Wolf, ``A well-conditioned estimator for large-dimensional covariance matrices,'' \emph{J. Multivariate Anal.}, vol.~88, no.~2, pp.~365--411, 2004.
+\bibitem{perold1984large} A.~F. Perold, ``Large-scale portfolio optimization,'' \emph{Manage. Sci.}, vol.~30, no.~10, pp.~1143--1160, 1984.
+\bibitem{lobo2007fixed} M.~S. Lobo, M. Fazel, and S. Boyd, ``Portfolio optimization with linear and fixed transaction costs,'' \emph{Ann. Oper. Res.}, vol.~152, pp.~341--365, 2007.
+\bibitem{candes2008reweighted} E.~J. Cand\`es, M.~B. Wakin, and S.~P. Boyd, ``Enhancing sparsity by reweighted $\ell_1$ minimization,'' \emph{J. Fourier Anal. Appl.}, vol.~14, pp.~877--905, 2008.
+\bibitem{boyd2017multiperiod} S. Boyd \emph{et al.}, ``Multi-period trading via convex optimization,'' \emph{Found. Trends Optim.}, vol.~3, no.~1, pp.~1--76, 2017.
+\bibitem{woodside2013rebalancing} M. Woodside-Oriakhi, C. Lucas, and J.~E. Beasley, ``Portfolio rebalancing with an investment horizon and transaction costs,'' \emph{Omega}, vol.~41, no.~2, pp.~406--420, 2013.
+\bibitem{bienstock1996computational} D. Bienstock, ``Computational study of a family of mixed-integer quadratic programming problems,'' \emph{Math. Program.}, vol.~74, pp.~121--140, 1996.
+\bibitem{bertsimas2009algorithm} D. Bertsimas and R. Shioda, ``Algorithm for cardinality-constrained quadratic optimization,'' \emph{Comput. Optim. Appl.}, vol.~43, pp.~1--22, 2009.
+\bibitem{chang2000heuristics} T.-J. Chang, N. Meade, J.~E. Beasley, and Y.~M. Sharaiha, ``Heuristics for cardinality constrained portfolio optimisation,'' \emph{Comput. Oper. Res.}, vol.~27, no.~13, pp.~1271--1302, 2000.
+\bibitem{goulart2024clarabel} P.~J. Goulart and Y. Chen, ``Clarabel: An interior-point solver for conic programs with quadratic objectives,'' arXiv:2405.12762, 2024.
+\bibitem{stellato2020osqp} B. Stellato, G. Banjac, P. Goulart, A. Bemporad, and S. Boyd, ``OSQP: An operator splitting solver for quadratic programs,'' \emph{Math. Program. Comput.}, vol.~12, pp.~637--672, 2020.
+\bibitem{odonoghue2016scs} B. O'Donoghue, E. Chu, N. Parikh, and S. Boyd, ``Conic optimization via operator splitting and homogeneous self-dual embedding,'' \emph{J. Optim. Theory Appl.}, vol.~169, pp.~1042--1068, 2016.
+\bibitem{beck2009fista} A. Beck and M. Teboulle, ``A fast iterative shrinkage-thresholding algorithm for linear inverse problems,'' \emph{SIAM J. Imaging Sci.}, vol.~2, no.~1, pp.~183--202, 2009.
+\bibitem{odonoghue2015adaptive} B. O'Donoghue and E. Cand\`es, ``Adaptive restart for accelerated gradient schemes,'' \emph{Found. Comput. Math.}, vol.~15, pp.~715--732, 2015.
+\bibitem{condat2016fast} L. Condat, ``Fast projection onto the simplex and the $\ell_1$ ball,'' \emph{Math. Program.}, vol.~158, pp.~575--585, 2016.
+\bibitem{bestuzheva2021scip} K. Bestuzheva \emph{et al.}, ``The SCIP Optimization Suite 8.0,'' arXiv:2112.08872, 2021.
+\bibitem{diamond2016cvxpy} S. Diamond and S. Boyd, ``CVXPY: A Python-embedded modeling language for convex optimization,'' \emph{J. Mach. Learn. Res.}, vol.~17, no.~83, pp.~1--5, 2016.
+\bibitem{martin2021pyportfolioopt} R.~A. Martin, ``PyPortfolioOpt: Portfolio optimization in Python,'' \emph{J. Open Source Softw.}, vol.~6, no.~61, p.~3066, 2021.
+\end{thebibliography}
+
+\end{document}

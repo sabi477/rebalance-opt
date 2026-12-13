@@ -1,0 +1,30 @@
+{
+ "universe": [
+  "AAPL",
+  "PFE",
+  "BBY",
+  "GE",
+  "AMD",
+  "WMT",
+  "BAC",
+  "JPM",
+  "T",
+  "XOM",
+  "SBUX",
+  "RRC",
+  "AMZN",
+  "SHLD",
+  "GOOG",
+  "UAA",
+  "MA"
+ ],
+ "gamma": 5.0,
+ "hi": 0.25,
+ "window": 252,
+ "c": 0.002,
+ "fixed": 0.0001,
+ "lmin": 0.01,
+ "K": 4,
+ "start": "2006-06-01",
+ "end": "2018-04-11"
+}

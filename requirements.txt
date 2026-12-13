@@ -1,0 +1,10 @@
+numpy>=2.0
+scipy>=1.12
+pandas>=2.2
+matplotlib>=3.8
+scikit-learn>=1.4
+cvxpy>=1.5
+clarabel>=0.9
+osqp>=1.0
+scs>=3.2
+pyscipopt>=5.0
