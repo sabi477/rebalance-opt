@@ -60,7 +60,7 @@ def box(ax, x, y, w, h, txt, ec, bold=False):
 box(a2, 0.06, 0.70, 0.88, 0.12, "P1: convex QP (proportional costs)", BLUE, True)
 for i, s in enumerate(["Interior point\n(Clarabel)", "ADMM\n(OSQP, SCS)", "FISTA +\nexact prox\n(ours)"]):
     box(a2, 0.04 + i * 0.31, 0.48, 0.29, 0.17, s, BLUE)
-box(a2, 0.06, 0.30, 0.88, 0.12, "P2: MIQP (+ K trades, fixed cost, min size)", ORANGE, True)
+box(a2, 0.06, 0.30, 0.88, 0.12, "P2: MIQP (+ K trades, fixed cost, min size)\n+ perspective reformulation", ORANGE, True)
 for i, s in enumerate(["Branch & bound\n(SCIP)", "Relax-round-\nlocal search\n(RRLS, ours)", "Genetic\nalgorithm\n(GA, ours)"]):
     box(a2, 0.04 + i * 0.31, 0.08, 0.29, 0.17, s, ORANGE)
 a2.text(0.5, 0.025, "+ SLSQP baseline (P1), monthly backtest 2007-2018", ha="center", fontsize=6.2, color=INK2)
@@ -93,10 +93,14 @@ for b in (b1, b2):
 dt = 100 * (1 - bt.loc["MV-TC-K", "avg_turnover"] / bt.loc["MV", "avg_turnover"])
 dc = 100 * (1 - bt.loc["MV-TC-K", "total_cost"] / bt.loc["MV", "total_cost"])
 sp = t1k["Clarabel (IPM)"] / t1k["FISTA (ours)"]
+_e6 = pd.read_csv(os.path.join(RES, "e6_perspective.csv")); _e6 = _e6[np.isfinite(_e6.opt)]
+_cl = 100 * (_e6.lb_persp - _e6.lb_bigm) / (_e6.opt - _e6.lb_bigm)
+e6r, e6s = float(_cl[_e6.set == "real"].median()), float(_cl[_e6.set == "synthetic"].median())
 txt = (f"- FISTA is {sp:.1f}x faster than IPM at n = 1000,\n  same optimum (rel. error < 1e-7)\n"
        f"- RRLS within {gap['RRLS (ours)']:.1f} bp of SCIP; GA {gap['GA (ours)']:.0f} bp\n"
+       f"- perspective model closes {e6r:.0f}-{e6s:.0f}% of root gap\n"
        f"- MIQP rebalancing: turnover -{dt:.0f}%,\n  costs -{dc:.0f}%, Sharpe {bt.loc['MV','sharpe']:.2f} -> {bt.loc['MV-TC-K','sharpe']:.2f}\n  (Sharpe gain not significant)")
-a3.text(0.06, 0.33, txt, ha="left", va="top", fontsize=7.2, color=INK, linespacing=1.45)
+a3.text(0.06, 0.36, txt, ha="left", va="top", fontsize=6.6, color=INK, linespacing=1.35)
 
 for xa in (0.318, 0.648):
     fig.add_artist(FancyArrowPatch((xa, 0.46), (xa + 0.024, 0.46), arrowstyle="-|>", mutation_scale=14,

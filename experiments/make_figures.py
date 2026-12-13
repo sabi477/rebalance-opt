@@ -185,3 +185,70 @@ for _, r in e5[e5.study == "gamma"].iterrows():
                  f"{int(r.months_relaxed_K) if r.strategy == 'MV-TC-K' else '--'}\\\\")
 open(os.path.join(TAB, "e5.tex"), "w").write("\n".join(lines))
 print("E5 table written")
+
+# ---------------------------------------------------------------- E6 perspective reformulation
+e6 = pd.read_csv(os.path.join(RES, "e6_perspective.csv"))
+e6 = e6[np.isfinite(e6.opt)].copy()                       # drop the proven-infeasible real instances
+e6["g_bigm"] = 1e4 * (e6.opt - e6.lb_bigm)
+e6["g_persp"] = 1e4 * (e6.opt - e6.lb_persp)
+e6["closed"] = 100 * (e6.lb_persp - e6.lb_bigm) / (e6.opt - e6.lb_bigm)
+e6["rrls_true"] = 1e4 * (e6.obj_rrls - e6.opt)
+e6["rrls_cert_bigm"] = 1e4 * (e6.obj_rrls - e6.lb_bigm)
+e6["rrls_cert_persp"] = 1e4 * (e6.obj_rrls - e6.lb_persp)
+syn6 = e6[e6.set == "synthetic"].groupby("n")
+fig, ax = plt.subplots(1, 2, figsize=(2 * COL, 2.0))
+med = syn6[["g_bigm", "g_persp"]].median()
+ax[0].plot(med.index, med.g_bigm, label="big-M relaxation", **style(0))
+ax[0].plot(med.index, med.g_persp, label="perspective relaxation", **style(1))
+ax[0].set_xscale("log"); ax[0].set_yscale("log")
+ax[0].set_xlabel("number of assets $n$"); ax[0].set_ylabel("root gap to optimum [bp]")
+ax[0].set_title("(a) strength of the continuous relaxation", fontsize=8); ax[0].legend()
+labels = {"A": "A: big-M, dense $\\Sigma$", "B": "B: big-M, $\\Sigma=D+GG^\\top$",
+          "C": "C: perspective, $\\Sigma=D+GG^\\top$", "D": "D: C + RRLS warm start"}
+for i, k in enumerate("ABCD"):
+    tm = syn6[f"t_{k}"].median()
+    ax[1].plot(tm.index, tm.values, label=labels[k], **style(i))
+ax[1].set_xscale("log"); ax[1].set_yscale("log")
+ax[1].set_xlabel("number of assets $n$"); ax[1].set_ylabel("SCIP time [s] (median)")
+ax[1].set_title("(b) branch-and-bound time", fontsize=8)
+ax[1].set_ylim(top=ax[1].get_ylim()[1] * 30); ax[1].legend(fontsize=6, loc="upper left", ncol=2, handlelength=1.5)
+fig.savefig(os.path.join(FIG, "fig_persp.pdf")); plt.close(fig)
+
+def fmt(x, nd=1):
+    return "--" if not np.isfinite(x) else f"{x:.{nd}f}"
+lines = []
+for (st, n, K), g in e6.groupby(["set", "n", "K"]):
+    name = f"Real, $K$={K}" if st == "real" else f"Synth., $n$={n}"
+    lines.append((0 if st == "real" else 1, n if st == "synthetic" else K,
+        f"{name} & {len(g)} & {fmt(g.g_bigm.median())} & {fmt(g.g_persp.median())} & {fmt(g.closed.median(), 0)} & "
+        f"{fmt(g.t_A.median(), 2)} & {fmt(g.t_B.median(), 2) if 't_B' in g and g.t_B.notna().any() else '--'} & "
+        f"{fmt(g.t_C.median(), 2)} & {fmt(g.t_D.median(), 2) if 't_D' in g and g.t_D.notna().any() else '--'} & "
+        f"{fmt(g.nodes_A.median(), 0)} & {fmt(g.nodes_C.median(), 0)} & "
+        f"{fmt(g.rrls_true.max())} & {fmt(g.rrls_cert_persp.median())} & {fmt(g.rrls_cert_bigm.median())}\\\\"))
+lines.sort()
+out = []
+for i, l in enumerate(lines):
+    if i > 0 and l[0] != lines[i - 1][0]:
+        out.append(r"\midrule")
+    out.append(l[2])
+open(os.path.join(TAB, "e6.tex"), "w").write("\n".join(out))
+syn = e6[e6.set == "synthetic"]
+with open(os.path.join(TAB, "macros.tex"), "a") as f:
+    f.write(f"\\newcommand{{\\perspClosedReal}}{{{e6[e6.set == 'real'].closed.median():.0f}}}\n")
+    f.write(f"\\newcommand{{\\perspClosedSyn}}{{{syn.closed.median():.0f}}}\n")
+print("E6 figure and table written")
+fail = syn[syn.rrls_true > 1.0]
+big = fail[fail.n == fail.n.max()] if len(fail) else fail
+with open(os.path.join(TAB, "macros.tex"), "a") as f:
+    f.write(f"\\newcommand{{\\RrlsFailN}}{{{len(big)}}}\n")
+    f.write(f"\\newcommand{{\\RrlsFailCert}}{{{big.rrls_cert_persp.max() if len(big) else float('nan'):.1f}}}\n")
+    f.write(f"\\newcommand{{\\RrlsFailTrue}}{{{big.rrls_true.max() if len(big) else float('nan'):.1f}}}\n")
+sp = syn.groupby("n")[["t_A", "t_B", "t_C", "t_D"]].median()
+print("A/B speed-up by n:", (sp.t_A / sp.t_B).round(1).to_dict())
+print("C/B by n:", (sp.t_C / sp.t_B).round(1).to_dict(), " D/C:", (syn.t_D / syn.t_C).median().round(2))
+cm = syn.groupby("n")[["rrls_cert_persp", "rrls_cert_bigm"]].median()
+print("certificate reduction by n:", (1 - cm.rrls_cert_persp / cm.rrls_cert_bigm).round(2).to_dict())
+print("d share by n:", syn.groupby("n").d_share.median().round(2).to_dict())
+red = (1 - cm.rrls_cert_persp / cm.rrls_cert_bigm)[cm.index <= 500]
+with open(os.path.join(TAB, "macros.tex"), "a") as f:
+    f.write(f"\\newcommand{{\\CertRed}}{{{100*red.min():.0f}--{100*red.max():.0f}\\%}}\n")

@@ -3,6 +3,7 @@
 1. The O(n log n) prox (Proposition 1) equals the prox computed by a generic QP solver.
 2. FISTA reaches the same optimum of P1 as the interior-point solver.
 3. For small P2 instances, SCIP's optimum equals exhaustive enumeration of supports and trade signs.
+4. The perspective model P2p has the same optimum as P2, and its root bound is never weaker.
 """
 import itertools, os, sys
 import numpy as np
@@ -11,6 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from rebalopt.convex import prox_tc_simplex, fista, solve_cvxpy
 from rebalopt.data import synthetic
 from rebalopt.mip import solve_miqp
+from rebalopt.perspective import diag_split, relaxation_bound, solve_miqp_persp
 
 
 def prox_reference(v, t, c, w0, lo, hi):
@@ -83,8 +85,25 @@ def test_scip_matches_enumeration():
     print(f"SCIP vs exhaustive enumeration (n = 8, K = 2, 3 instances): max gap {max(gaps):.3f} bp")
 
 
+def test_perspective_equivalent_and_tighter():
+    for seed in range(3):
+        for method, P in [("factor", synthetic(30, seed=seed, K=4, fixed=1e-4, lmin=0.01)),
+                          ("sdp", synthetic(30, seed=seed, K=4, fixed=1e-4, lmin=0.01)),
+                          ("eig", synthetic(30, seed=seed, K=4, fixed=1e-4, lmin=0.01))]:
+            d, G = diag_split(P, method)
+            assert np.abs(P.Sigma - np.diag(d) - G @ G.T).max() < 1e-10
+            a = P.objective(solve_miqp(P, gap=1e-7)["w"], tol=1e-6)
+            b = P.objective(solve_miqp_persp(P, gap=1e-7, d=d, G=G)["w"], tol=1e-6)
+            assert abs(a - b) <= 1e-5, (seed, method, a, b)
+            lb_m = relaxation_bound(P, "bigm")["bound"]
+            lb_p = relaxation_bound(P, "persp", d, G)["bound"]
+            assert lb_m <= lb_p + 1e-8 and lb_p <= min(a, b) + 1e-7, (seed, method, lb_m, lb_p, a)
+    print("perspective: same optimum as big-M (9 cases), bound never weaker, never above the optimum")
+
+
 if __name__ == "__main__":
     test_prox_matches_qp_solver()
     test_fista_matches_interior_point()
     test_scip_matches_enumeration()
+    test_perspective_equivalent_and_tighter()
     print("all tests passed")

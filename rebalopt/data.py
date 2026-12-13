@@ -41,4 +41,4 @@ def synthetic(n, k=None, seed=0, gamma=5.0, c=0.002, hi=None, K=None, fixed=0.0,
     w0 = np.minimum(w0, hi)
     w0 /= w0.sum()
     return RebalanceProblem(mu=mu, Sigma=Sigma, w0=w0, gamma=gamma, c=c, hi=hi,
-                            K=K, fixed=fixed, lmin=lmin)
+                            K=K, fixed=fixed, lmin=lmin, Dfac=np.diag(D).copy())

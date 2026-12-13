@@ -60,6 +60,9 @@ def solve_miqp(P, time_limit=60.0, gap=1e-4, verbose=False):
     t0 = time.perf_counter()
     m.optimize()
     wall = time.perf_counter() - t0
+    from . import perspective
+    if perspective.KEEP_MODELS:         # see perspective._KEEP
+        perspective._KEEP.append(m)
     status = m.getStatus()
     wv = None
     if m.getNSols() > 0:

@@ -25,6 +25,8 @@ class RebalanceProblem:
     fixed: float = 0.0        # fixed cost per traded asset (P2)
     lmin: float = 0.0         # minimum trade size if traded (P2)
     budget: float = 1.0       # 1'w = budget (1 for the full problem; <1 for reduced subproblems)
+    Dfac: np.ndarray = None   # optional diagonal d with Sigma - diag(d) PSD (e.g. idiosyncratic
+                              # variances of a factor model); used by the perspective formulation
 
     def __post_init__(self):
         n = len(self.mu)
